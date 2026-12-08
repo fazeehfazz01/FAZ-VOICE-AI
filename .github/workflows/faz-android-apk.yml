@@ -53,6 +53,28 @@ jobs:
         run: |
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
           bash install-sdk-packages.sh
+      - name: Cache native runtimes
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mobile/native/android/build
+          key: android-native-${{ hashFiles('mobile/native/pins.json', 'mobile/native/android/**', '!mobile/native/android/build/**', 'mobile/native/mp3/**', 'mobile/ios/VoiceStudioKit/Sources/VSNative/Lame/**', 'mobile/ios/VoiceStudioKit/Sources/VSNative/Mp3Encoder.c', 'mobile/ios/VoiceStudioKit/Sources/VSNative/include/Mp3Encoder.h') }}
+      - name: Robolectric SDK cache key
+        id: robolectric
+        run: echo "key=robolectric-sdk-$(grep 'android-all-instrumented' gradle/libs.versions.toml | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore Robolectric SDK jars
+        id: robolectric-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mobile/android/app/build/robolectric-sdk
+          key: ${{ steps.robolectric.outputs.key }}
+      - name: Resolve dependencies with rate limit retries
+        run: bash scripts/resolve-dependencies.sh :app:prepareRobolectricSdk
+      - name: Save Robolectric SDK jars
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mobile/android/app/build/robolectric-sdk
+          key: ${{ steps.robolectric.outputs.key }}
       - name: Build APK, instrumentation APK, unit tests and lint
         run: ./gradlew --no-daemon --max-workers=2 assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
       - name: Upload installable debug APK
