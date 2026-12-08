@@ -12,6 +12,8 @@ import com.voicestudio.mobile.designsystem.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.speech.tts.TextToSpeech
 import com.voicestudio.mobile.local.BookExport
 import com.voicestudio.mobile.local.PhoneModel
 import com.voicestudio.mobile.features.*
@@ -142,8 +144,36 @@ internal fun chooseSpeakModel(models: List<PhoneModel>,installed: Set<String>,ch
             var language by rememberSaveable {mutableStateOf("en")}
             LaunchedEffect(selected?.id,voice?.id) {language=if(voice!=null||selected?.capability=="clone") "auto" else language.takeIf {it in selected?.languages.orEmpty()} ?: selected?.languages?.firstOrNull().orEmpty()}
             val languageChoices=if(voice!=null||selected?.capability=="clone") listOf(Choice("auto",tr("languagePicker.auto"))) else selected?.languages.orEmpty().map {Choice(it,languageName(it,LocalL10n.current.locale))}
+            val hasMalayalam=remember(text) {text.any {it.code in 0x0D00..0x0D7F}}
+            var localMalayalamReady by remember {mutableStateOf(false)}
+            var systemTts by remember {mutableStateOf<TextToSpeech?>(null)}
+            DisposableEffect(context) {
+                var engine: TextToSpeech?=null
+                engine=TextToSpeech(context) {status ->
+                    val ready=if(status==TextToSpeech.SUCCESS) runCatching {
+                        val localVoice=engine?.voices.orEmpty()
+                            .filter {!it.isNetworkConnectionRequired&&it.locale.language=="ml"}
+                            .maxByOrNull {it.quality}
+                        if(localVoice!=null) {
+                            engine?.voice=localVoice
+                            engine?.setLanguage(localVoice.locale)
+                            true
+                        } else false
+                    }.getOrDefault(false) else false
+                    localMalayalamReady=ready
+                }
+                systemTts=engine
+                onDispose {systemTts=null;engine?.stop();engine?.shutdown()}
+            }
             Screen(bottomBar={
-                if(selected!=null&&!phone.canRun(selected)) {
+                if(hasMalayalam) {
+                    Button(onClick={
+                        if(localMalayalamReady) systemTts?.speak(text,TextToSpeech.QUEUE_FLUSH,null,"faz-malayalam-${System.currentTimeMillis()}")
+                        else runCatching {context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+                    },enabled=text.isNotBlank()&&phone.progress==null) {
+                        Text(if(localMalayalamReady) "Speak Malayalam offline" else "Install an offline Malayalam voice")
+                    }
+                } else if(selected!=null&&!phone.canRun(selected)) {
                     com.voicestudio.mobile.features.models.MissingModelsCard(vm,"mobile.tabs.speak",listOf(selected),prominent=true)
                 } else Action("mobile.speak.generate",text.isNotBlank()&&selected!=null&&phone.canRun(selected)&&validSpeaker&&phone.progress==null&&!exporting) {
                     vm.phone.speak(selected!!,text,speaker.toIntOrNull() ?: 0,voice,language.takeUnless {it=="auto"})
@@ -197,3 +227,4 @@ internal fun chooseSpeakModel(models: List<PhoneModel>,installed: Set<String>,ch
         }
     }
 }
+
