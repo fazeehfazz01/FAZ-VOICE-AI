@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: true
-      - name: Copy the complete upstream source tree and prepare the Android build
+      - name: Copy source, apply FAZ label and create Android APK workflow
         shell: bash
         run: |
           set -euo pipefail
@@ -26,6 +26,7 @@ jobs:
           rsync -a --exclude=.git "$RUNNER_TEMP/VoiceStudio/" "$GITHUB_WORKSPACE/"
           python3 - "$SOURCE_SHA" <<'PY'
           from pathlib import Path
+          import re
           import sys
           root = Path.cwd()
           gradle = root / "mobile/android/app/build.gradle.kts"
@@ -35,30 +36,27 @@ jobs:
           if old not in text:
               raise SystemExit("Android launcher label source changed; refusing an ambiguous patch")
           text = text.replace(old, new, 1)
-          text = text.replace('        val en = JsonSlurper().parse(catalogs.resolve("en.json")) as Map<*, *>\\n        val label = (en["app"] as Map<*, *>)["name"].toString()\\n', "", 1)
+          text = re.sub(r'        val en = [^\\n]*\\n        val label = [^\\n]*\\n', '', text, count=1)
           gradle.write_text(text, encoding="utf-8")
-          (root / "FAZ-VOICE-AI.md").write_text(f"""# FAZ VOICE AI
-
-FAZ VOICE AI is a personal Android adaptation of the complete VoiceStudio source tree.
-
-- Upstream source: https://github.com/VoiceStudio-Labs/VoiceStudio
-- Upstream revision: [aee7183fbbaa0ca3c62d18297a348db42bc2449b](https://github.com/VoiceStudio-Labs/VoiceStudio/commit/aee7183fbbaa0ca3c62d18297a348db42bc2449b).
-- Android launcher label: **FAZ VOICE AI**. VoiceStudio names, copyright notices, and project attribution remain in the source.
-- VoiceStudio code license: GNU AGPL-3.0-only; see LICENSE.
-- The Android project already provides native Kotlin/Compose screens, on-device model download and inference, voice recording/import for cloning, transcription, dubbing, optional pairing with a user-owned computer, and model-specific licence acceptance. There are no mandatory subscriptions, ads, or paid APIs in the local inference path.
-- Model weights have separate terms from the application. The shared model catalogue records per-model terms, acceptance and restrictions. Some entries are noncommercial or have unknown redistribution/output rights; this project does not relicense or bundle those weights.
-- Verified gap: the Android model catalogue has no Malayalam TTS, Malayalam transcription, or Malayalam cloning model. Broader desktop language support is not evidence of offline Malayalam support on Android. Malayalam support remains open pending a compatible model and verified model/runtime rights.
-- CI compilation and tests do not establish model quality or device inference. Redmi Note 10S runtime, audio quality, heat and memory behavior still need on-device verification.
-
-## Build
-
-Use JDK 21, Android SDK 36, NDK 27.1.12297006, CMake 3.22.1, Bash and Python 3. From mobile/android, set ANDROID_HOME, write sdk.dir to local.properties, then run:
-
-    bash install-sdk-packages.sh
-    ./gradlew --no-daemon --max-workers=2 assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
-
-The FAZ VOICE AI Android APK workflow performs this build and uploads an installable debug APK artifact. A debug APK is not a Play Store release and is signed with the standard debug key.
-""", encoding="utf-8")
+          sha = sys.argv[1]
+          lines = [
+              "# FAZ VOICE AI", "",
+              "FAZ VOICE AI is a personal Android adaptation of the complete VoiceStudio source tree.", "",
+              "- Upstream source: https://github.com/VoiceStudio-Labs/VoiceStudio",
+              "- Upstream revision: https://github.com/VoiceStudio-Labs/VoiceStudio/commit/" + sha,
+              "- Android launcher label: FAZ VOICE AI. Original VoiceStudio copyright and attribution remain in the source.",
+              "- VoiceStudio code license: GNU AGPL-3.0-only; see LICENSE.",
+              "- The native Android project includes offline model download/inference, voice recording/import for cloning, transcription, dubbing, private-computer pairing and model-specific licence acceptance.",
+              "- Model weights have separate terms. Some are noncommercial or have unknown redistribution/output rights. The project does not relicense or bundle them.",
+              "- Verified gap: no Malayalam TTS, transcription or cloning model is listed in the Android catalogue. Malayalam remains unsupported on-device pending a compatible model and verified rights.",
+              "- Build checks do not prove audio quality or device inference. Redmi Note 10S behavior still needs device verification.", "",
+              "## Build", "",
+              "Use JDK 21, Android SDK 36, NDK 27.1.12297006 and CMake 3.22.1. From mobile/android, set ANDROID_HOME and local.properties, then run:", "",
+              "    bash install-sdk-packages.sh",
+              "    ./gradlew --no-daemon --max-workers=2 assembleDebug assembleDebugAndroidTest testDebugUnitTest lint", "",
+              "The FAZ Android workflow uploads an installable debug APK. It is debug-signed and is not a Play Store release.", ""
+          ]
+          (root / "FAZ-VOICE-AI.md").write_text("\\n".join(lines), encoding="utf-8")
           PY
           cat > .github/workflows/faz-android-apk.yml <<'YAML'
           name: FAZ VOICE AI Android APK
@@ -90,8 +88,8 @@ The FAZ VOICE AI Android APK workflow performs this build and uploads an install
           permissions:
             contents: read
           concurrency:
-            group: faz-android-\${{ github.event.pull_request.number || github.ref }}
-            cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+            group: faz-android-${{ github.event.pull_request.number || github.ref }}
+            cancel-in-progress: ${{ github.event_name == 'pull_request' }}
           jobs:
             build:
               runs-on: ubuntu-24.04
@@ -110,7 +108,7 @@ The FAZ VOICE AI Android APK workflow performs this build and uploads an install
                 - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
                 - name: Configure Android SDK
                   run: |
-                    printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+                    printf 'sdk.dir=%s\\n' "$ANDROID_HOME" > local.properties
                     bash install-sdk-packages.sh
                 - name: Build APK, instrumentation APK, unit tests and lint
                   run: ./gradlew --no-daemon --max-workers=2 assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
@@ -127,7 +125,7 @@ The FAZ VOICE AI Android APK workflow performs this build and uploads an install
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Import VoiceStudio source for FAZ VOICE AI"
           git push origin HEAD:main
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-      - name: Start the read-only Android build workflow
+      - name: Dispatch Android build
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: gh workflow run faz-android-apk.yml --repo "$GITHUB_REPOSITORY" --ref main
